@@ -108,7 +108,7 @@ struct CornerResult
     std::vector<cv::Point2f> corners;
 };
 
-//在干净原图的检测框里用HSV亮度+Otsu二值化抠出靶块4角点
+//在干净原图的检测框里用红蓝通道差提取四根独立灯条的质心作为4角点
 inline CornerResult extractTargetCorners(const cv::Mat& clean_image,
                                          const cv::Rect& box,
                                          double target_w_m,
