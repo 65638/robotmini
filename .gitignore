@@ -1,0 +1,19 @@
+# Build outputs & runtime binaries
+*.exe
+*.dll
+*.o
+*.obj
+*.pdb
+
+# Simulation runtime logs & copied player binaries
+03_相关代码/live-*/
+03_相关代码/refplayer/Player/
+*.bgr
+*.jsonl
+
+# Python & IDE caches
+__pycache__/
+*.pyc
+.vscode/
+.DS_Store
+Thumbs.db
