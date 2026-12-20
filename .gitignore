@@ -8,6 +8,8 @@
 # Simulation runtime logs & copied player binaries
 03_相关代码/live-*/
 03_相关代码/refplayer/Player/
+03_相关代码/unity_legacy/live-*/
+03_相关代码/unity_legacy/refplayer/Player/
 *.bgr
 *.jsonl
 
