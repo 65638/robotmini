@@ -1,7 +1,9 @@
 #pragma once
 
 #include <opencv2/opencv.hpp>
+#if __has_include(<opencv2/geometry.hpp>)
 #include <opencv2/geometry.hpp>
+#endif
 #include <algorithm>
 #include <iomanip>
 #include <sstream>
@@ -137,11 +139,23 @@ inline void drawHud(cv::Mat& canvas,
                     const PoseInfo& pose,
                     const CameraIntrinsics& cam,
                     const AimResult& aim,
-                    const BacktestStats& bt)
+                    const BacktestStats& bt,
+                    const double* yaw = nullptr, const double* pitch = nullptr)
 {
+    // 仿真原图宽 1280，浅色背景上给原来的状态文字加细描边。
+    const bool gimbal = yaw && pitch;
+    auto line = [&](const std::string& str, int row, double size, cv::Scalar color) {
+        cv::Point origin(8, row * (gimbal ? 26 : 20));
+        if (gimbal)
+        {
+            size = 0.60;
+            cv::putText(canvas, str, origin, cv::FONT_HERSHEY_SIMPLEX, size, cv::Scalar::all(0), 3, cv::LINE_AA);
+        }
+        cv::putText(canvas, str, origin, cv::FONT_HERSHEY_SIMPLEX, size, color, 1, gimbal ? cv::LINE_AA : cv::LINE_8);
+    };
     std::ostringstream h1;
     h1 << std::fixed << std::setprecision(2)
-       << runeModeName(predictor.mode)
+       << (predictor.automatic ? "AUTO " : "") << runeModeName(predictor.mode)
        << " | " << (aim.future.using_orbit
             ? (predictor.orbit.mode == OrbitMode::ELLIPSE ? "ELLIPSE" : "CIRCLE")
             : "2D")
@@ -152,8 +166,7 @@ inline void drawHud(cv::Mat& canvas,
         h1 << " a:" << predictor.currentAlpha();
     }
     h1 << " | infer:" << std::setprecision(1) << (frame.dt_infer * 1000.0) << "ms";
-    cv::putText(canvas, h1.str(), cv::Point(8, 20),
-                cv::FONT_HERSHEY_SIMPLEX, 0.45, cv::Scalar(0, 255, 255), 1);
+    line(h1.str(), 1, 0.45, cv::Scalar(0, 255, 255));
 
     std::ostringstream h2;
     cv::Scalar h2_color(0, 255, 0);
@@ -161,7 +174,7 @@ inline void drawHud(cv::Mat& canvas,
     {
         h2 << std::fixed << std::setprecision(2)
            << (cam.is_approx ? "[APPROX] " : "")
-           << "FUT Z:" << pose.tvec[2] << "m"
+           << (gimbal ? "PnP Z:" : "FUT Z:") << (pose.valid ? cv::format("%.2fm", pose.tvec[2]) : "--")
            << " | Yaw:" << aim.future_aim.yaw_deg << "deg"
            << " | Pitch(g/b):" << aim.future_aim.geo_pitch_deg
            << "/" << aim.future_aim.bal_pitch_deg << "deg"
@@ -182,8 +195,12 @@ inline void drawHud(cv::Mat& canvas,
         h2 << "Pose: waiting target...";
         h2_color = cv::Scalar(180, 180, 180);
     }
-    cv::putText(canvas, h2.str(), cv::Point(8, 40),
-                cv::FONT_HERSHEY_SIMPLEX, 0.44, h2_color, 1);
+    line(h2.str(), 2, 0.44, h2_color);
+    if (gimbal && aim.ballistic_valid)
+    {
+        line(cv::format("dYaw:%+.2fdeg | dPitch:%+.2fdeg", aim.future_aim.yaw_deg - *yaw*180/CV_PI,
+                        aim.future_aim.bal_pitch_deg - *pitch*180/CV_PI), 3, 0.44, cv::Scalar(255, 255, 0));
+    }
 
     if (bt.count > 0)
     {

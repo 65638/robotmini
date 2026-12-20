@@ -1,7 +1,9 @@
 #pragma once
 
 #include <opencv2/opencv.hpp>
+#if __has_include(<opencv2/geometry.hpp>)
 #include <opencv2/geometry.hpp>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <deque>
@@ -32,6 +34,7 @@ struct OrbitModel
 
     std::deque<OrbitSample> samples; //存最近的历史采样点
 
+    size_t min_samples = 8;  // 同一帧看全五个靶时，正圆可提前初始化
     int max_samples = 50;
     int max_age_frames = 300;    //太旧的点自动扔掉
     double min_point_dist = 8.0; //距离太近的点不重复收
@@ -96,7 +99,7 @@ struct OrbitModel
     //用当前采样点重新拟合正圆或椭圆
     void updateFit(int frame_w, int frame_h)
     {
-        if (samples.size() < 8)
+        if (samples.size() < min_samples)
         {
             return;
         }

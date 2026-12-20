@@ -52,6 +52,12 @@ struct RunePredictor
 {
     RuneMode mode = RuneMode::CONST_VEL;
     OrbitModel orbit;
+    bool automatic = false;
+    struct Sample { double time; cv::Point2f center; };
+    std::deque<Sample> window;
+    double elapsed = 0, still_time = 0, uniform_time = 0;
+    int moving_votes = 0, varying_votes = 0;
+    double stableSeconds() const { return window.empty() ? 0 : elapsed - window.front().time; }
 
     StaticSmoother static_filter;
     Kalman1D kf_x;
@@ -81,7 +87,8 @@ struct RunePredictor
     //初始化参数和各个滤波器的噪声
     void configure(const Config& cfg)
     {
-        mode = cfg.rune_mode;
+        automatic = cfg.rune_mode == RuneMode::AUTO;
+        mode = automatic ? RuneMode::STATIC : cfg.rune_mode;
         orbit.mode = cfg.orbit_mode;
         max_lost_frames = cfg.max_lost_frames;
         jump_thresh_px = cfg.jump_thresh_px;
@@ -101,6 +108,13 @@ struct RunePredictor
     //切换模式，保留轨道采样只重置滤波器
     void setMode(RuneMode new_mode)
     {
+        if (new_mode == RuneMode::AUTO || automatic)
+        {
+            automatic = new_mode == RuneMode::AUTO;
+            mode = automatic ? RuneMode::STATIC : new_mode;
+            resetAll();
+            return;
+        }
         if (mode == new_mode)
         {
             return;
@@ -126,6 +140,10 @@ struct RunePredictor
     {
         orbit.reset();
         resetFilters();
+        window.clear();
+        elapsed = still_time = uniform_time = 0;
+        moving_votes = varying_votes = 0;
+        if (automatic) mode = RuneMode::STATIC;
     }
 
     //在正圆和椭圆之间切换
@@ -173,11 +191,12 @@ struct RunePredictor
             last_box_h = obs.box.height;
         }
 
-        if (mode == RuneMode::CONST_VEL || mode == RuneMode::VAR_VEL)
+        if (automatic || mode == RuneMode::CONST_VEL || mode == RuneMode::VAR_VEL)
         {
             if (obs.valid) orbit.addPoint(obs.center, frame_id);
             else           orbit.pruneOldSamples(frame_id);
             orbit.updateFit(frame_w, frame_h);
+            if (automatic) classify(obs, dt_step);
         }
 
         if (mode == RuneMode::DETECT_ONLY)
@@ -252,6 +271,66 @@ struct RunePredictor
     }
 
 private:
+    // 只比较同一片叶、同一观察视角的连续样本。切叶的大跳变不参与测速。
+    void classify(const Observation& obs, double dt)
+    {
+        elapsed += dt;
+        if (!obs.valid)
+        {
+            if (lost_frames + 1 >= max_lost_frames) resetAll();
+            return;
+        }
+        if (!window.empty() && (elapsed - window.back().time > 0.15 ||
+            cv::norm(obs.center - window.back().center) > jump_thresh_px))
+        {
+            window.clear();
+            moving_votes = varying_votes = 0;
+            still_time = uniform_time = 0;
+        }
+        window.push_back({elapsed, obs.center});
+        while (elapsed - window.front().time > 0.95) window.pop_front();
+        if (window.size() < 4 || stableSeconds() < 0.12) return;
+        auto past = [&](double age) -> const Sample& {
+            for (auto it = window.rbegin(); it != window.rend(); ++it)
+                if (elapsed - it->time >= age) return *it;
+            return window.front();
+        };
+        const Sample& mid = past(0.12);
+        double shift = cv::norm(obs.center - mid.center);
+        double scale = orbit.ready ? orbit.avg_radius : last_box_w * 1.8;
+        moving_votes = shift > std::max(2.5, scale * 0.018) ? moving_votes + 1 : 0;
+        still_time = shift < std::max(1.5, scale * 0.009) ? still_time + dt : 0;
+        RuneMode next = mode;
+        if (mode == RuneMode::STATIC && moving_votes >= 3) next = RuneMode::CONST_VEL;
+        if (mode != RuneMode::STATIC && still_time > 0.24) next = RuneMode::STATIC;
+        if (next != RuneMode::STATIC && orbit.ready && stableSeconds() >= 0.32)
+        {
+            auto speed = [&](const Sample& a, const Sample& b) {
+                return std::remainder(orbit.pointToAngle(b.center) - orbit.pointToAngle(a.center),
+                                      2 * CV_PI) / (b.time - a.time);
+            };
+            const Sample& old = past(0.32);
+            double change = std::abs(speed(mid, window.back()) - speed(old, mid));
+            varying_votes = change > 0.105 ? varying_votes + 1 : 0;
+            uniform_time = change < 0.06 ? uniform_time + dt : 0;
+            if (varying_votes >= 3) next = RuneMode::VAR_VEL;
+            if (uniform_time > 0.55) next = RuneMode::CONST_VEL;
+        }
+        if (next == mode) return;
+        mode = next;
+        resetFilters();
+        // 切模型后回放短窗，避免 CA 从零速起步。当前样本由 step 再推进一次。
+        if (mode != RuneMode::STATIC && orbit.ready)
+        {
+            for (size_t i = 0; i + 1 < window.size(); ++i)
+            {
+                Observation sample = obs;
+                sample.center = window[i].center;
+                stepAngle(sample, i ? window[i].time - window[i-1].time : dt, mode == RuneMode::VAR_VEL);
+            }
+        }
+    }
+
     //内部函数：静止模式更新
     void stepStatic(const Observation& obs)
     {

@@ -22,7 +22,8 @@ enum class RuneMode
     DETECT_ONLY = 0,
     STATIC      = 1,
     CONST_VEL   = 2,
-    VAR_VEL     = 3
+    VAR_VEL     = 3,
+    AUTO        = 4
 };
 
 //返回运行模式的字符串，用于画面左上角显示
@@ -30,6 +31,7 @@ inline std::string runeModeName(RuneMode m)
 {
     switch (m)
     {
+        case RuneMode::AUTO:        return "AUTO";
         case RuneMode::DETECT_ONLY: return "0:DETECT";
         case RuneMode::STATIC:      return "1:STATIC";
         case RuneMode::CONST_VEL:   return "2:SMALL_CV";

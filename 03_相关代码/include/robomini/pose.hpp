@@ -1,7 +1,9 @@
 #pragma once
 
 #include <opencv2/opencv.hpp>
+#if __has_include(<opencv2/geometry.hpp>)
 #include <opencv2/geometry.hpp>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -124,8 +126,11 @@ inline CornerResult extractTargetCorners(const cv::Mat& clean_image,
     // 当前仿真中，四根独立灯条的质心组成一个正方形。
     std::vector<cv::Mat> rgb;
     cv::split(clean_image(roi_rect),rgb);
-    cv::Mat mask = ((rgb[0] - cv::max(rgb[1],rgb[2])) > 46)
-                 | ((rgb[2] - cv::max(rgb[1],rgb[0])) > 46);
+    // 取独立发光区的质心。饱和相减，白色球和灰色支架不会进掩膜。
+    cv::Mat blue, red;
+    cv::subtract(rgb[0], cv::max(rgb[1], rgb[2]), blue);
+    cv::subtract(rgb[2], cv::max(rgb[1], rgb[0]), red);
+    cv::Mat mask = (blue > 46) | (red > 46);
     cv::Mat labels, stats, centers;
     int n = cv::connectedComponentsWithStats(mask,labels,stats,centers);
     std::vector<cv::Point2f> pts;
@@ -233,7 +238,7 @@ inline PoseInfo estimatePose(const cv::Mat& clean_image,
     double xc = tvec.at<double>(0);
     double yc = tvec.at<double>(1);
     double zc = tvec.at<double>(2);
-    if (zc <= 0.1)
+    if (!cv::checkRange(tvec) || zc <= 0.1)
     {
         return info;
     }
